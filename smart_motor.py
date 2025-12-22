@@ -1,53 +1,73 @@
 import serial
 import sqlite3
-import thingspeak
 import paho.mqtt.client as mqtt
-from tensorflow.keras.models import Sequential, load_model
-from sklearn.preprocessing import MinMaxScaler
-import numpy as np
+import cv2
 from time import sleep
 
-# MQTT
+# MQTT setup
 client = mqtt.Client()
 client.connect("localhost", 1883)
+client.loop_start()
 
-# LSTM for current prediction
-scaler = MinMaxScaler()
-model = Sequential([
-    tf.keras.layers.LSTM(50, input_shape=(10, 1)),
-    tf.keras.layers.Dense(1)
-])
-model.compile(optimizer='adam', loss='mse')
-# Train with dummy data (replace with real later)
-X_train = np.array([[1.0], [1.2], [1.5], [1.8], [2.0], [2.2], [2.5], [2.8], [3.0], [3.2]])  # Dummy current
-y_train = np.array([[1.2], [1.5], [1.8], [2.0], [2.2], [2.5], [2.8], [3.0], [3.2], [3.5]])
-model.fit(X_train, y_train, epochs=10)
+# SQLite setup
+conn = sqlite3.connect("sensors.db")
+c = conn.cursor()
+# Create table if it doesn't exist
+c.execute("""
+CREATE TABLE IF NOT EXISTS sensor_data (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    current REAL,
+    audio INTEGER,
+    vibration REAL,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+)
+""")
+conn.commit()
 
-ser = serial.Serial('/dev/ttyACM0', 9600) # Adjust port
+# Serial setup (adjust port as needed)
+ser = serial.Serial('/dev/ttyACM0', 9600)
+
+# Camera setup
+cap = cv2.VideoCapture(0)
 
 while True:
-  data = ser.readline().decode().strip().split(',')
-  if len(data) == 3:
-    current, audio, vibration = float(data[0]), int(data[1]), float(data[2])
-    c.execute("INSERT INTO sensor_data (current, audio, vibration) VALUES (?, ?, ?)",
-              (current, audio, vibration))
+    # Read a line from serial and split into values
+    line = ser.readline().decode().strip()
+    data = line.split(',')
+    if len(data) != 3:
+        continue
+
+    # Convert data to proper types
+    try:
+        current = float(data[0])
+        audio = int(data[1])
+        vibration = float(data[2])
+    except ValueError:
+        continue
+
+    # Save to SQLite database
+    c.execute(
+        "INSERT INTO sensor_data (current, audio, vibration) VALUES (?, ?, ?)",
+        (current, audio, vibration)
+    )
     conn.commit()
-    channel.update({'field1': current, 'field2': audio, 'field3': vibration})
+
+    # Publish via MQTT
     client.publish("sensor/data", f"{current},{audio},{vibration}")
 
-    # LSTM prediction
-    X_new = np.array([[current]]).reshape(1, 1, 1) # Simplified for dummy
-    pred = model.predict(X_new)
-    print(f"Current: {current} A, Predicted: {pred[0][0]} A")
-  sleep(15) # ThingSpeak rate
+    # Camera processing
+    ret, frame = cap.read()
+    if ret:
+        # Convert to grayscale and detect edges
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Canny(gray, 50, 150)
+        # Simple metric for "fault score"
+        fault_score = cv2.countNonZero(edges) / 1000
+        print(f"Current: {current:.2f} A, Audio: {audio}, Vibration: {vibration:.2f}, Fault Score: {fault_score:.2f}")
 
-import cv2
-cap = cv2.VideoCapture(0)
-# Inside loop
-ret, frame = cap.read()
-if ret:
-  gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-  edges = cv2.Canny(gray, 50, 150)
-  fault_score = cv2.countNonZero(edges) / 1000 # Simple metric
+    # Wait 15 seconds between iterations (safe for MQTT/DB)
+    sleep(15)
 
-  print(f"Fault Score: {fault_score}")
+# Release camera when done (not reached in this loop)
+cap.release()
+cv2.destroyAllWindows()
