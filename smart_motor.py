@@ -7,18 +7,6 @@ from sklearn.preprocessing import MinMaxScaler
 import numpy as np
 from time import sleep
 
-# SQLite setup
-conn = sqlite3.connect('sensors.db')
-c = conn.cursor()
-c.execute('''CREATE TABLE IF NOT EXISTS sensor_data
-             (timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-              current REAL, audio INTEGER, vibration REAL)''')
-
-# ThingSpeak
-channel_id = "YOUR_CHANNEL_ID"
-write_key = "YOUR_WRITE_API_KEY"
-channel = thingspeak.Channel(id=channel_id, api_key=write_key)
-
 # MQTT
 client = mqtt.Client()
 client.connect("localhost", 1883)
@@ -61,4 +49,5 @@ if ret:
   gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
   edges = cv2.Canny(gray, 50, 150)
   fault_score = cv2.countNonZero(edges) / 1000 # Simple metric
+
   print(f"Fault Score: {fault_score}")
