@@ -2,6 +2,7 @@ import gym
 from gym import spaces
 from stable_baselines3 import PPO
 import numpy as np
+import serial
 
 class MotorEnv(gym.Env):
   def __init__(self):
